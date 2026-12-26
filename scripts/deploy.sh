@@ -2,10 +2,11 @@
 #
 # Deploys the latest code to the running docker compose stack.
 #
-# Only the app container is rebuilt and replaced - Elasticsearch and MongoDB
-# keep running untouched, so a code deploy never risks the data. If the new
-# container does not come up healthy, the previously running image is put back
-# and the checkout is restored.
+# Only the app container is rebuilt and replaced - PostgreSQL keeps running
+# untouched. If the new container does not come up healthy, the previously
+# running image is put back and the checkout is restored.
+#
+# Start the stack once with `docker compose up -d` before you use this.
 #
 #   ./scripts/deploy.sh              deploy origin's latest
 #   ./scripts/deploy.sh --no-pull    rebuild and redeploy the current checkout
@@ -69,9 +70,7 @@ wait_healthy() {
     local cid deadline status restarts
     cid=$(compose ps -q "$SERVICE")
     [ -n "$cid" ] || return 1
-    # loadVersions() scans the whole symbol cache before the server listens,
-    # so allow plenty of time on a large cache.
-    deadline=$(( $(date +%s) + 900 ))
+    deadline=$(( $(date +%s) + 120 ))
     while [ "$(date +%s)" -lt "$deadline" ]; do
         status=$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo missing)
         case "$status" in
@@ -95,7 +94,7 @@ wait_healthy() {
 echo "==> Building image"
 compose build "$SERVICE"
 
-echo "==> Replacing app container (databases untouched)"
+echo "==> Replacing app container (database untouched)"
 compose up -d --no-deps "$SERVICE"
 
 echo "==> Waiting for health check"

@@ -1,122 +1,148 @@
 # il2cpp-analyzer
 
-## Search index overview
+Collects crashes of Beat Saber on Quest from the
+[CrashReporter](https://github.com/darknight1050/CrashReporter) mod, adds
+function names and source lines to their stack traces, and makes them
+searchable.
 
-We are using string_query as a base, to learn more about the syntax, see:
-https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl-query-string-query.html
+- `/crashes` shows and searches crashes.
+- `/` analyzes a stack trace that you paste.
+- `/uploadDebug` takes `.so` files with debug info, so that crashes in your mod
+  show source lines.
 
-*We index only header and backtrace fields, because they are the most important ones. The rest of the fields are not important enough to be indexed, but they are still searchable.*
+## Search
 
-List of fields that are indexed in Elasticsearch search query:
-- backtrace
-- header
-- mods.name
-- mods.version
-- log
+Words are separated by spaces. A crash matches if it has **one or more** of
+them. Capital letters do not matter.
 
-Possible operators (have to be written in uppercase):
-- AND
-- OR
-- NOT
+| Example | Finds crashes with |
+| --- | --- |
+| `neko para` | "neko" or "para" |
+| `"neko para"` | exactly this text |
+| `neko AND para` | both words |
+| `neko AND NOT para` | "neko" but not "para" |
+| `(neko OR para) AND bsml` | "bsml", and "neko" or "para" |
+| `A64Hook*` | a word that starts with "A64Hook" |
+| `bettersongsaerch~` | a word like this, with up to two typos |
+| `mods.name: "Mod name"` | this mod |
+| `mods.version: "1.0.0"` | a mod with this version |
+| `_exists_:log` | a log |
 
+Write `AND`, `OR` and `NOT` in capital letters. Use parentheses when you combine
+`AND` and `OR`: without them, `a OR b AND c` finds crashes with both b and c.
 
+You can search in one field with `field:`. Without it, the search uses the first
+five:
 
+| Field | Contents |
+| --- | --- |
+| `backtrace` | The functions of the thread that crashed, with build IDs |
+| `header` | The first lines, for example the signal and its cause |
+| `mods.name`, `mods.version` | The installed mods |
+| `log` | The last lines of the log |
+| `userId`, `gameVersion` | The same as the filters next to the search |
 
-### Query examples
+Crashes with your build ID and a text in the log:
 
-Complex query: user has mods BetterSongSearch and Nya, ignore hook crashes, ignore crashes with no logs, ignore a particular crash memory address logged in the log (useful for when you already fixed a crash and want to ignore all logs related to it, just add the string unique to that crash as a NOT rule)
-```bash
-mods.name: "Nya" AND mods.name: BetterSongSearch AND NOT A64HookFunctionV  AND _exists_:log AND NOT log:000000000034a464
 ```
-
-Search for crashes with your build id:
-```bash
-backtrace: b86ed6d1d47ebf4a2a19bd477781232a2d32a7dd
-```
-
-Search for crashes with your build id and a phrase in log:
-```bash
 backtrace: b86ed6d1d47ebf4a2a19bd477781232a2d32a7dd AND log: "neko para"
 ```
 
+Crashes with two mods and a log, but without hook crashes and without one crash
+that is already fixed:
 
-Simple query (will search for inexact match in all fields):
-```bash
-neko para
+```
+mods.name: "Nya" AND mods.name: BetterSongSearch AND NOT A64HookFunctionV AND _exists_:log AND NOT log:000000000034a464
 ```
 
+## Run it
 
-Simple query (will search for exact match in all fields):
-```bash
-"neko para"
-```
+You need Docker with Compose.
 
+1. Copy `.env.example` to `.env` and change the password.
+2. Run `docker compose up -d`.
+3. Open <http://localhost:5000>.
 
-Query by mod name:
-```bash
-mods.name: "Mod name"
-```
+The app is only reachable from the same computer. Use a reverse proxy to make it
+public.
 
-Query by mod version (without the v):
-```bash
-mods.version: "1.0.0"
-```
+It downloads debug files of mods every hour. The first time, this takes long and
+needs many GB in `versions/`.
 
-Query crashes with existing logs:
-```bash
-_exists_:log 
-```
+`scripts/deploy.sh` updates a running installation, and goes back to the old
+version if the new one does not start.
 
-### What we index
+### Maintenance
 
-Header example:
-```
-Version '2019.4.28f1 (1381962e9d08)', Build type 'Release', Scripting Backend 'il2cpp', CPU 'arm64-v8a'
-Build fingerprint: 'oculus/hollywood/hollywood:10/QQ3A.200805.001/49882890235800150:user/release-keys'
-Revision: '0'
-ABI: 'arm64'
-Timestamp: 2023-03-02 07:03:16-0500
-pid: 19260, tid: 19323, name: UnityMain  >>> com.beatgames.beatsaber <<<
-uid: 10161
-signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x8
-Cause: null pointer dereference
-```
+The app can keep running during these commands. It updates its search index
+within an hour, or when you restart it.
 
-Backtrace example:
-```
-#00 pc 000000000004ba98  /data/data/com.beatgames.beatsaber/files/libcustom-types.so (Hook_LivenessState_TraverseGCDescriptor::hook_LivenessState_TraverseGCDescriptor(Il2CppObject*, void*)+996) (BuildId: b86ed6d1d47ebf4a2a19bd477781232a2d32a7dd)                               
-                                           
-#01 pc 0000000000050708  /data/data/com.beatgames.beatsaber/files/libcustom-types.so (Hooking::HookCatchWrapper<&(Hook_LivenessState_TraverseGCDescriptor::hook_LivenessState_TraverseGCDescriptor(Il2CppObject*, void*)), void (*)(Il2CppObject*, void*)>::wrapper(Il2CppObject*, void*)+16) (BuildId: b86ed6d1d47ebf4a2a19bd477781232a2d32a7dd)
-#02 pc 00000000000503a0  /data/data/com.beatgames.beatsaber/files/libcustom-types.so (Hooking::HookCatchWrapper<&(Hook_LivenessState_TraverseGenericObject::hook_LivenessState_TraverseGenericObject(Il2CppObject*, void*)), void (*)(Il2CppObject*, void*)>::wrapper(Il2CppObject*, void*)+48) (BuildId: b86ed6d1d47ebf4a2a19bd477781232a2d32a7dd)
-```
+| Command | What it does |
+| --- | --- |
+| `docker compose run --rm app reanalyze` | Analyzes crashes without a game version or header again |
+| `docker compose run --rm app reanalyze --all` | Analyzes all crashes again. Crashes lose names if their debug files are gone |
+| `docker compose run --rm app delete-old --days 150` | Deletes crashes that are older than 150 days |
+| `docker compose run --rm app reindex` | Builds the search index again |
 
-## Deployment 
-
-Useful commands for deploying the project to a server.
-
-### Importing the database from file
-
-To import the database from a file, use the following command in container `db` (to run bash in it run `docker-compose exec db bash` when the database is running), put the database in `dbinit` folder and run:
+All crashes are in PostgreSQL. The search index is only a copy. Make a backup and
+restore it into an empty database:
 
 ```bash
-mongoimport --username=root -d analyzer -c crashes --jsonArray --authenticationDatabase admin --file=/docker-entrypoint-initdb.d/<filename>.json
+docker compose exec -T postgres pg_dump -U analyzer -Fc analyzer > analyzer.dump
+docker compose exec -T postgres pg_restore -U analyzer -d analyzer --clean --if-exists < analyzer.dump
+docker compose run --rm app reindex
 ```
 
-### Reanalyze older crashes
+### Import crashes from MongoDB
+
+The old version of this app stored crashes in MongoDB. To move them:
+
+1. Stop the old version **before** you update the code: `docker compose down`
+2. Update the code. Add the `POSTGRES_*` settings from `.env.example` to `.env`,
+   and keep the `MONGO_*` settings.
+3. Start the new version: `docker compose up -d --build`
+4. Copy the crashes: `docker compose run --rm --build import-mongodb`
+5. Add them to the search: `docker compose restart app`
+6. Stop MongoDB: `docker compose stop mongodb`
+
+New crashes are accepted from step 3 on. The import only reads from MongoDB, and
+you can run it more than once. At the end it lists crashes that it could not
+copy. Without an error, you can delete the old `db/` and `elasticsearch-data/`
+directories.
+
+## Development
 
 ```bash
-yarn reanalyze
+docker compose up -d postgres
+cargo run -p server
 ```
 
-### Indexing existing documents in Elasticsearch
+`crates/analyzer` reads symbol files and stack traces. It does not need a
+database, and also works as a program:
 
 ```bash
-yarn dbindex
+cargo run --release -p analyzer -- analyze test/stacktraces/stacktrace2.txt
 ```
 
-### Import data
-Put the data in `docker/dbinit` folder and run:
-(analyzer.crashes.json is the file with the data)
+`crates/server` has everything else:
+
+| File | Contents |
+| --- | --- |
+| `web.rs`, `pages/`, `templates/` | The API and the pages |
+| `upload.rs` | The format that CrashReporter uploads |
+| `crashes.rs` | What happens to a crash after the upload |
+| `analysis.rs`, `files.rs`, `downloads.rs` | Running the analyzer, and its symbol files |
+| `db.rs`, `migrations/` | All database queries, and the table |
+| `search/` | The search index and the search language |
+| `remote.rs` | Loading stack traces from links |
+
+The tests of the server need a PostgreSQL server. They create and delete their
+own databases there:
+
 ```bash
-mongoimport --uri "mongodb://root:root@127.0.0.1:27027/analyzer?ssl=false&authSource=admin" --collection crashes --type json --file /docker-entrypoint-initdb.d/analyzer.crashes.json 
+export DATABASE_URL=postgres://analyzer:changeme@127.0.0.1:5432/analyzer
+cargo test --workspace
 ```
+
+`Il2cppAnalyzerScript.java` and `Demangle.java` export the function lists in
+`versions/` from Ghidra.

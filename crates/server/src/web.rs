@@ -307,12 +307,22 @@ async fn crashes_page(State(app): State<App>) -> Result {
     let versions = versions
         .into_iter()
         .map(|version| {
-            // 1.40.8_7379 becomes 1.40.8.
-            let name = version.split('_').next().unwrap_or_default().to_owned();
+            let name = short_version(&version);
             (version, name)
         })
         .collect();
     Ok(Html(CrashesPage { versions }.render()?).into_response())
+}
+
+/// Leaves out the build numbers. `1.40.7_7060 & 1.40.8_7379` becomes
+/// `1.40.7 & 1.40.8`.
+fn short_version(version: &str) -> String {
+    let mut parts = version.split('_');
+    let mut short = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        short.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    short
 }
 
 /// The numbers in a version, so 1.9 comes before 1.10.
@@ -321,4 +331,17 @@ fn numbers(version: &str) -> Vec<u64> {
         .split(|c: char| !c.is_ascii_digit())
         .filter_map(|number| number.parse().ok())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_version;
+
+    #[test]
+    fn shortens_versions() {
+        assert_eq!(short_version("1.25.1"), "1.25.1");
+        assert_eq!(short_version("1.40.6_6407"), "1.40.6");
+        let two = "1.40.7_7060 & 1.40.8_7379";
+        assert_eq!(short_version(two), "1.40.7 & 1.40.8");
+    }
 }

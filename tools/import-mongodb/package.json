@@ -1,0 +1,13 @@
+{
+  "name": "import-mongodb",
+  "description": "Copies the crashes of the old version from MongoDB to PostgreSQL",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "mongodb": "^8.0.0",
+    "pg": "^8.23.1"
+  }
+}

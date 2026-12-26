@@ -53,6 +53,8 @@ enum Command {
         #[arg(long, default_value_t = 150)]
         days: u32,
     },
+    /// Check that the server answers. Docker uses this
+    Health,
 }
 
 #[tokio::main]
@@ -62,11 +64,16 @@ async fn main() -> Result<()> {
         _ => {}
     }
     let args = Args::parse();
+    if let Some(Command::Health) = args.command {
+        let url = format!("http://127.0.0.1:{}/api/versions", args.port);
+        reqwest::get(url).await?.error_for_status()?;
+        return Ok(());
+    }
     ensure!(!args.postgres_uri.is_empty(), "POSTGRES_URI is not set");
     let db = Db::connect(&args.postgres_uri).await?;
 
     match args.command.as_ref().unwrap_or(&Command::Serve) {
-        Command::Serve => serve(&args, db).await,
+        Command::Serve | Command::Health => serve(&args, db).await,
         Command::Reanalyze { all } => {
             let analyzer = analyzer(&args)?;
             if let Err(e) = analyzer.downloads.update_so_info().await {
