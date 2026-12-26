@@ -123,15 +123,21 @@ pub struct Sections {
 }
 
 /// Splits a stack trace into its parts. Fails if it has no header or registers.
+/// Leaves out the other threads that CrashReporter adds to a full crash report,
+/// so a search in the backtrace finds only the thread that crashed.
 pub fn split(stacktrace: &str) -> Result<Sections> {
     const BACKTRACE: &str = "\n\nbacktrace:\n";
     const STACK: &str = "\nstack:\n";
     // Takes the place of the backtrace, usually after a BUS_ADRALN.
     const FAILED_TO_UNWIND: &str = "\nFailed to unwind\n";
+    const OTHER_THREADS: &str = "\n--- Other thread stacktraces ---\n";
     // The registers of a normal crash are much shorter than this.
     const MAX_REGISTERS: usize = 800;
 
-    let text = stacktrace.replace("\r\n", "\n");
+    let mut text = stacktrace.replace("\r\n", "\n");
+    if let Some(end) = text.find(OTHER_THREADS) {
+        text.truncate(end);
+    }
     let backtrace_at = text.find(BACKTRACE);
     let stack_at = text.find(STACK);
     let unwind_at = text.find(FAILED_TO_UNWIND);

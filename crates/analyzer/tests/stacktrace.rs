@@ -138,3 +138,19 @@ fn keeps_unknown_frames() {
     let input = format!("#00 pc 0000000000000010  /lib/a.so (BuildId: {id})\n");
     assert_eq!(analyze(&input, &fixtures()), input);
 }
+
+/// CrashReporter 0.2.0 and later add the other threads to a full crash report.
+#[test]
+fn keeps_other_threads_out_of_the_sections() {
+    let threads = "\n--- Other thread stacktraces ---\n\n\
+        pid: 1, tid: 2, name: UnityGfx\nbacktrace:\n\
+        \x20     #00 pc 0000000000001000  /data/app/libother.so (BuildId: 0123456789abcdef)\n";
+    for number in 1..=5 {
+        let trace = sample(number);
+        assert_eq!(
+            split(&format!("{trace}{threads}")).unwrap(),
+            split(&trace).unwrap(),
+            "sample {number}"
+        );
+    }
+}
