@@ -51,6 +51,31 @@ pub struct Unanalyzed {
     pub game_version: Option<String>,
 }
 
+/// What the search index needs.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Searchable {
+    pub crash_id: String,
+    pub user_id: String,
+    pub upload_date: DateTime<Utc>,
+    pub log: Option<String>,
+    pub game_version: Option<String>,
+    pub mods: Option<Value>,
+    pub backtrace: Option<String>,
+    pub header: Option<String>,
+}
+
+/// A crash in the list of crashes.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub user_id: String,
+    pub crash_id: String,
+    #[serde(serialize_with = "javascript_date")]
+    pub upload_date: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_version: Option<String>,
+}
+
 /// What the analysis of a crash found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Analysis {
@@ -172,17 +197,66 @@ impl Db {
         Ok(())
     }
 
-    /// Crashes that were interrupted, oldest first. Newer ones may still be in
-    /// progress. Older ones failed many times already.
-    pub async fn unfinished(&self) -> Result<Vec<String>> {
+    /// Marks all crashes as missing in the search index.
+    pub async fn clear_indexed(&self) -> Result<()> {
+        sqlx::query("UPDATE crashes SET indexed_at = NULL WHERE indexed_at IS NOT NULL")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Crashes whose analysis was interrupted, oldest first. Newer ones may
+    /// still be in progress. Older ones failed many times already.
+    pub async fn interrupted(&self) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT crash_id FROM crashes
-             WHERE indexed_at IS NULL
+             WHERE stacktrace IS NULL AND indexed_at IS NULL
                AND upload_date BETWEEN now() - interval '24 hours' AND now() - interval '10 minutes'
              ORDER BY upload_date, crash_id",
         )
         .fetch_all(&self.pool)
         .await?)
+    }
+
+    /// Crashes that are missing in the search index, newest first. The ones
+    /// that wait for their analysis are left out.
+    pub async fn unindexed(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT crash_id FROM crashes
+             WHERE indexed_at IS NULL
+               AND (stacktrace IS NOT NULL OR upload_date < now() - interval '24 hours')
+             ORDER BY upload_date DESC, crash_id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn searchable(&self, id: &str) -> Result<Option<Searchable>> {
+        Ok(sqlx::query_as(
+            "SELECT crash_id, user_id, upload_date, log, game_version, mods, backtrace, header
+             FROM crashes WHERE crash_id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// These crashes, newest first.
+    pub async fn summaries(&self, ids: &[String]) -> Result<Vec<Summary>> {
+        Ok(sqlx::query_as(
+            "SELECT user_id, crash_id, upload_date, game_version
+             FROM crashes WHERE crash_id = ANY($1)
+             ORDER BY upload_date DESC, crash_id",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn oldest_upload_date(&self) -> Result<Option<DateTime<Utc>>> {
+        Ok(sqlx::query_scalar("SELECT min(upload_date) FROM crashes")
+            .fetch_one(&self.pool)
+            .await?)
     }
 }
 

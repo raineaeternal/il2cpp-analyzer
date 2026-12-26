@@ -8,8 +8,10 @@ use analyzer::Symbols;
 use anyhow::Result;
 use server::crashes::Crashes;
 use server::db::Db;
+use server::search::Filter;
 use server::upload::{Mod, Upload};
 use sqlx::PgPool;
+use tempfile::TempDir;
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -29,14 +31,25 @@ fn upload(sample: u32) -> Upload {
     }
 }
 
-async fn crashes(pool: PgPool) -> Result<Crashes> {
+async fn open(pool: PgPool, index: &Path) -> Result<Crashes> {
     let symbols = Symbols::open(repository().join("versions/libil2cpp"))?;
-    Ok(Crashes::new(Db::new(pool).await?, symbols))
+    Crashes::open(Db::new(pool).await?, symbols, index).await
+}
+
+async fn found(crashes: &Crashes, search: &str) -> Result<Vec<String>> {
+    let filter = Filter {
+        search: Some(search.into()),
+        limit: 200,
+        ..Filter::default()
+    };
+    let found = crashes.find(filter).await?;
+    Ok(found.into_iter().map(|crash| crash.crash_id).collect())
 }
 
 #[sqlx::test(migrations = false)]
 async fn saves_first_and_analyzes_later(pool: PgPool) -> Result<()> {
-    let crashes = crashes(pool).await?;
+    let index = TempDir::new()?;
+    let crashes = open(pool, index.path()).await?;
     let upload = upload(2);
     let id = crashes.save(&upload).await?;
     assert_eq!(id.len(), 4);
@@ -58,7 +71,8 @@ async fn saves_first_and_analyzes_later(pool: PgPool) -> Result<()> {
 
 #[sqlx::test(migrations = false)]
 async fn keeps_the_uploaded_game_version(pool: PgPool) -> Result<()> {
-    let crashes = crashes(pool).await?;
+    let index = TempDir::new()?;
+    let crashes = open(pool, index.path()).await?;
     let mut upload = upload(2);
     upload.game_version = Some("1.2.3".into());
     let id = crashes.save(&upload).await?;
@@ -70,7 +84,8 @@ async fn keeps_the_uploaded_game_version(pool: PgPool) -> Result<()> {
 
 #[sqlx::test(migrations = false)]
 async fn stores_a_crash_that_cannot_be_split(pool: PgPool) -> Result<()> {
-    let crashes = crashes(pool).await?;
+    let index = TempDir::new()?;
+    let crashes = open(pool, index.path()).await?;
     let mut upload = upload(1);
     upload.stacktrace = "(no native backtrace)".into();
     let id = crashes.save(&upload).await?;
@@ -82,12 +97,12 @@ async fn stores_a_crash_that_cannot_be_split(pool: PgPool) -> Result<()> {
 }
 
 #[sqlx::test(migrations = false)]
-async fn finds_unfinished_crashes(pool: PgPool) -> Result<()> {
-    let crashes = crashes(pool.clone()).await?;
-    let upload = upload(5);
+async fn catches_up_with_unfinished_crashes(pool: PgPool) -> Result<()> {
+    let index = TempDir::new()?;
+    let crashes = open(pool.clone(), index.path()).await?;
     let mut ids = Vec::new();
     for age in ["1 minute", "1 hour", "2 hours", "25 hours"] {
-        let id = crashes.save(&upload).await?;
+        let id = crashes.save(&upload(5)).await?;
         sqlx::query(
             "UPDATE crashes SET upload_date = now() - $2::text::interval WHERE crash_id = $1",
         )
@@ -97,14 +112,59 @@ async fn finds_unfinished_crashes(pool: PgPool) -> Result<()> {
         .await?;
         ids.push(id);
     }
-    assert_eq!(crashes.db.unfinished().await?, [&*ids[2], &*ids[1]]);
+    assert!(found(&crashes, "*").await?.is_empty());
 
-    crashes.db.set_indexed(&ids[2..3]).await?;
-    assert_eq!(crashes.db.unfinished().await?, [&*ids[1]]);
+    // The first one may still be in progress. The last one is only indexed.
+    crashes.catch_up().await?;
+    assert_eq!(found(&crashes, "*").await?, ids[1..]);
+    let is_analyzed = async |id| {
+        anyhow::Ok(
+            crashes
+                .db
+                .get(id, false)
+                .await?
+                .unwrap()
+                .stacktrace
+                .is_some(),
+        )
+    };
+    assert!(!is_analyzed(&ids[0]).await?);
+    assert!(is_analyzed(&ids[2]).await?);
+    assert!(!is_analyzed(&ids[3]).await?);
+    assert!(crashes.db.unindexed().await?.is_empty());
 
-    // A changed crash has to be indexed again.
-    crashes.analyze(&ids[2]).await?;
-    assert_eq!(crashes.db.unfinished().await?, [&*ids[2], &*ids[1]]);
+    // A new analysis has to be indexed again.
+    crashes.analyze(&ids[0]).await?;
+    assert_eq!(crashes.db.unindexed().await?, ids[..1]);
+    crashes.index(&ids[..1]).await?;
+    assert_eq!(found(&crashes, "*").await?, ids);
+
+    // Deleted crashes disappear at once.
+    sqlx::query("DELETE FROM crashes WHERE crash_id = $1")
+        .bind(&ids[3])
+        .execute(&pool)
+        .await?;
+    assert_eq!(found(&crashes, "*").await?, ids[..3]);
+    crashes.catch_up().await?;
+    assert_eq!(found(&crashes, "*").await?, ids[..3]);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn builds_a_lost_index_again(pool: PgPool) -> Result<()> {
+    let index = TempDir::new()?;
+    let crashes = open(pool.clone(), index.path()).await?;
+    let id = crashes.save(&upload(2)).await?;
+    crashes.analyze(&id).await?;
+    crashes.index(std::slice::from_ref(&id)).await?;
+    let search = "mods.name:bsml AND backtrace:Hook_LivenessState* AND _exists_:log";
+    assert_eq!(found(&crashes, search).await?, [&*id]);
+
+    let index = TempDir::new()?;
+    let crashes = open(pool, index.path()).await?;
+    assert!(found(&crashes, search).await?.is_empty());
+    crashes.catch_up().await?;
+    assert_eq!(found(&crashes, search).await?, [&*id]);
     Ok(())
 }
 
