@@ -1,4 +1,9 @@
+pub mod analysis;
 pub mod crashes;
 pub mod db;
+pub mod downloads;
+pub mod files;
+pub mod remote;
 pub mod search;
 pub mod upload;
+pub mod web;

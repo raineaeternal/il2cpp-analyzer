@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Search</title>
+        <style>
+            html {
+                background-color: #0d1117;
+                color-scheme: dark;
+            }
+
+            body {
+                margin: 0;
+            }
+
+            .search-form {
+                box-sizing: border-box;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 0 6px;
+                min-width: 600px;
+                background-color: #151c26;
+            }
+
+            .search-form input,
+            .search-form select {
+                background-color: #151c26;
+                border: 1px solid #0d1117;
+                color: #ffa657;
+                padding: 6px 12px;
+                border-radius: 6px;
+            }
+
+            .search-form input[name="search"] {
+                flex-grow: 1;
+            }
+
+            #message {
+                margin: 90px 6px;
+                text-align: center;
+                color: #ffa657;
+            }
+
+            #message.error {
+                color: red;
+            }
+
+            #crashes {
+                color: #ffa657;
+            }
+
+            #crashes div {
+                display: flex;
+            }
+
+            #crashes a {
+                text-decoration: none;
+                color: #ffa657;
+            }
+
+            #crashes a:hover {
+                color: #cf8647;
+            }
+
+            .crashId {
+                width: 84px;
+                margin-left: 6px;
+            }
+
+            .date {
+                width: 166px;
+            }
+
+            .gameVersion {
+                width: 60px;
+            }
+        </style>
+    </head>
+    <body>
+        <form class="search-form" action="/crashes">
+            <input type="text" name="search" placeholder="Search..." />
+            <select name="date">
+                <option value="0">All</option>
+                <option value="1">Last 24 hours</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="365">Last 365 days</option>
+            </select>
+            <input type="text" name="userId" placeholder="User ID" />
+            <input
+                type="number"
+                name="limit"
+                placeholder="Limit"
+                min="10"
+                max="9999"
+            />
+            <select name="version">
+                <option value="all">All</option>
+                {% for (version, name) in versions %}
+                <option value="{{ version }}">{{ name }}</option>
+                {% endfor %}
+            </select>
+            <input type="submit" value="Search" />
+        </form>
+        <div id="message">Loading...</div>
+        <ol id="crashes"></ol>
+        <script>
+            const params = new URLSearchParams(location.search);
+            const list = document.getElementById("crashes");
+            const message = document.getElementById("message");
+
+            for (const field of document.querySelectorAll(".search-form [name]")) {
+                const value = params.get(field.name);
+                if (!value) continue;
+                field.value = value;
+                // A version that is not in the list.
+                if (field.value !== value && field.name === "version") {
+                    field.add(new Option(value.replace(/_\d*/g, ""), value));
+                    field.value = value;
+                }
+            }
+            document.title =
+                "Search " + (params.get("search") || params.get("userId") || "");
+
+            const show = (text, isError = false) => {
+                message.textContent = text;
+                message.hidden = text === "";
+                message.classList.toggle("error", isError);
+            };
+
+            /** The same search with one more filter. */
+            const withFilter = (name, value) => {
+                const filtered = new URLSearchParams(params);
+                filtered.set(name, value);
+                return "/crashes?" + filtered;
+            };
+
+            const cell = (className, text, link) => {
+                const element = document.createElement(link ? "a" : "div");
+                element.className = className;
+                // Uploads can contain anything, so this must not become HTML.
+                element.textContent = text;
+                if (link) element.href = link;
+                return element;
+            };
+
+            const localDate = (text) => {
+                const date = new Date(text);
+                date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+                return date.toISOString().slice(0, 19).replace("T", " ");
+            };
+
+            const row = ({ crashId, uploadDate, gameVersion, userId }) => {
+                const div = document.createElement("div");
+                div.append(
+                    cell("crashId", crashId, "/crashes/" + crashId),
+                    cell("date", localDate(uploadDate)),
+                    gameVersion
+                        ? cell(
+                              "gameVersion",
+                              gameVersion.replace(/_\d*/g, ""),
+                              withFilter("version", gameVersion),
+                          )
+                        : cell("gameVersion", "?"),
+                    cell("userId", userId, withFilter("userId", userId)),
+                );
+                const item = document.createElement("li");
+                item.append(div);
+                return item;
+            };
+
+            const load = async () => {
+                try {
+                    const response = await fetch("/api/crashes?" + params);
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.message);
+                    list.replaceChildren(...data.map(row));
+                    show(data.length === 0 ? "No crashes found" : "");
+                } catch (err) {
+                    list.replaceChildren();
+                    show("Error: " + err.message, true);
+                }
+            };
+            load();
+            setInterval(load, 5 * 60 * 1000);
+        </script>
+    </body>
+</html>

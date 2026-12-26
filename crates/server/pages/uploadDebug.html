@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Upload debug files</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Poppins&display=swap"
+            rel="stylesheet"
+        />
+        <style>
+            html {
+                background-color: #0d1117;
+                color-scheme: dark;
+                font-family: "Poppins", sans-serif;
+            }
+
+            body {
+                box-sizing: border-box;
+                margin: 0;
+                min-height: 100vh;
+                padding-top: 60px;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                font-size: 14px;
+                color: #ffa657;
+            }
+
+            .main {
+                box-sizing: border-box;
+                display: flex;
+                align-items: center;
+                background: #262a30;
+                padding: 16px;
+                width: 482px;
+                border-radius: 3px;
+            }
+
+            button {
+                color: #ffa657;
+                background-color: #141b25;
+                border: none;
+                border-radius: 3px;
+                cursor: pointer;
+                padding: 14px 16px;
+                transition: 0.3s;
+            }
+
+            button:hover {
+                background-color: #1f2a3a;
+            }
+
+            button:disabled {
+                color: #8b949e;
+                background-color: #363a3f;
+                cursor: default;
+            }
+
+            #selected {
+                flex: 1;
+                padding: 0 16px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .uploads {
+                margin: 10px;
+                font-size: 18px;
+            }
+
+            .uploads h2 {
+                margin: 0;
+                text-align: center;
+            }
+
+            .uploads ul {
+                list-style: none;
+                padding: 0;
+            }
+
+            .uploads li {
+                margin: 10px;
+            }
+
+            .uploads .error {
+                color: #ff6b6b;
+            }
+
+            #drop {
+                position: fixed;
+                inset: 0;
+                display: grid;
+                place-items: center;
+                font-size: 18px;
+                background-color: #141b259d;
+                pointer-events: none;
+            }
+
+            #uploading {
+                position: fixed;
+                top: 0;
+                left: 0;
+                margin: 0;
+                padding: 10px;
+                font-size: 18px;
+                background-color: #141b25;
+            }
+
+            [hidden] {
+                display: none !important;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="main">
+            <button id="choose">Choose</button>
+            <span id="selected">No file selected</span>
+            <button id="upload" disabled>Upload</button>
+            <input type="file" id="files" accept=".so" multiple hidden />
+        </div>
+        <p>Or drop debug .so files here, multiple files at once are supported</p>
+        <div class="uploads">
+            <h2>Uploads</h2>
+            <ul id="results"></ul>
+        </div>
+        <div id="drop" hidden>Drop .so files here</div>
+        <p id="uploading" hidden></p>
+        <script>
+            const element = (id) => document.getElementById(id);
+            const files = element("files");
+            let left = 0;
+
+            const showLeft = () => {
+                element("uploading").hidden = left === 0;
+                element("uploading").textContent =
+                    `Uploading... (${left}) files left`;
+            };
+
+            const report = (text, isError) => {
+                const item = document.createElement("li");
+                item.textContent = text;
+                item.classList.toggle("error", isError);
+                element("results").append(item);
+            };
+
+            const send = async (file) => {
+                if (!file.name.endsWith(".so")) {
+                    throw new Error("Invalid file extension");
+                }
+                const form = new FormData();
+                form.set("debugFile", file);
+                const response = await fetch("/api/uploadDebug", {
+                    method: "POST",
+                    body: form,
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(data.message || "Unknown error");
+                }
+                return data.buildId;
+            };
+
+            const uploadAll = async (list) => {
+                left += list.length;
+                for (const file of list) {
+                    showLeft();
+                    try {
+                        report(`Uploaded: ${file.name} ${await send(file)}`, false);
+                    } catch (err) {
+                        report(`${file.name}: ${err.message}`, true);
+                    }
+                    left--;
+                }
+                showLeft();
+            };
+
+            element("choose").onclick = () => files.click();
+            element("upload").onclick = () => uploadAll([...files.files]);
+            files.onchange = () => {
+                const count = files.files.length;
+                element("upload").disabled = count === 0;
+                element("selected").textContent =
+                    count === 0
+                        ? "No file selected"
+                        : count === 1
+                          ? files.files[0].name
+                          : `${count} files selected`;
+            };
+
+            document.addEventListener("dragover", (e) => {
+                e.preventDefault();
+                element("drop").hidden = false;
+            });
+            document.addEventListener("dragleave", (e) => {
+                // Without a next element, the pointer has left the window.
+                if (!e.relatedTarget) element("drop").hidden = true;
+            });
+            document.addEventListener("drop", (e) => {
+                e.preventDefault();
+                element("drop").hidden = true;
+                uploadAll([...e.dataTransfer.files]);
+            });
+        </script>
+    </body>
+</html>

@@ -258,6 +258,29 @@ impl Db {
             .fetch_one(&self.pool)
             .await?)
     }
+
+    /// All crashes, or only those without a game version or header.
+    pub async fn ids(&self, only_incomplete: bool) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT crash_id FROM crashes
+             WHERE NOT $1 OR game_version IS NULL OR header IS NULL
+             ORDER BY crash_id",
+        )
+        .bind(only_incomplete)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Deletes crashes that are older than this and returns how many.
+    pub async fn delete_older_than(&self, days: u32) -> Result<u64> {
+        let result = sqlx::query(
+            "DELETE FROM crashes WHERE upload_date < now() - $1::bigint * interval '1 day'",
+        )
+        .bind(i64::from(days))
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
 }
 
 #[cfg(test)]

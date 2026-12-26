@@ -31,7 +31,7 @@ pub enum Symbol {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind {
+pub enum Kind {
     Json,
     So { has_debug_info: bool },
 }
@@ -43,7 +43,7 @@ struct SymbolFile {
 }
 
 /// All known symbol files, by build ID.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Symbols {
     root: PathBuf,
     files: HashMap<String, SymbolFile>,
@@ -107,7 +107,13 @@ impl Symbols {
     }
 
     pub fn contains(&self, build_id: &str) -> bool {
-        self.files.contains_key(&build_id.to_ascii_lowercase())
+        self.kind(build_id).is_some()
+    }
+
+    /// The kind of the symbol file with this build ID.
+    pub fn kind(&self, build_id: &str) -> Option<Kind> {
+        let file = self.files.get(&build_id.to_ascii_lowercase())?;
+        Some(file.kind)
     }
 
     /// The path of each symbol file, relative to the root and without extension.
@@ -169,6 +175,15 @@ impl Symbols {
             return None;
         }
         Some(file.path.file_stem()?.to_string_lossy().into_owned())
+    }
+}
+
+/// Reads the build ID of a `.so` library with any file name, and whether it has
+/// debug info.
+pub fn read_so(path: &Path) -> Result<Option<(String, bool)>> {
+    match map_file(path)? {
+        Some(data) => so::read_build_id(&data),
+        None => anyhow::bail!("{} is empty", path.display()),
     }
 }
 

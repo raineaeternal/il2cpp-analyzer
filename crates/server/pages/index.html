@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Analyze a stack trace</title>
+        <style>
+            html {
+                background-color: #0d1117;
+                color-scheme: dark;
+            }
+
+            body {
+                margin: 8px;
+            }
+
+            .main {
+                display: grid;
+                grid-template-rows: 1fr 1fr;
+                gap: 8px;
+                height: calc(100vh - 16px);
+            }
+
+            textarea {
+                box-sizing: border-box;
+                color: #ffa657;
+                background-color: #0d1117;
+                border-color: #30363d;
+                border-radius: 6px;
+                white-space: pre;
+                overflow: auto;
+                width: 100%;
+                resize: none;
+            }
+
+            textarea:focus {
+                outline-width: 0;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="main">
+            <textarea
+                id="input"
+                spellcheck="false"
+                placeholder="Paste a stack trace, or a link to one"
+            ></textarea>
+            <textarea id="output" spellcheck="false" readonly></textarea>
+        </div>
+        <script>
+            const input = document.getElementById("input");
+            const output = document.getElementById("output");
+            let newest = 0;
+
+            input.addEventListener("input", async () => {
+                // Only the reply to the newest input is shown.
+                const request = ++newest;
+                const text = input.value;
+                if (text.length === 0) return;
+                const body = text.startsWith("http")
+                    ? { url: text.trim() }
+                    : { stacktrace: text };
+                let result;
+                try {
+                    const response = await fetch("/api/analyze", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(body),
+                    });
+                    const data = await response.json();
+                    result = data.error || data.stacktrace;
+                } catch (err) {
+                    result = "Error: " + err.message;
+                }
+                if (request === newest) output.value = result;
+            });
+        </script>
+    </body>
+</html>

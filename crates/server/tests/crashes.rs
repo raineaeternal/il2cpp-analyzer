@@ -3,11 +3,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use analyzer::Symbols;
 use anyhow::Result;
-use server::crashes::Crashes;
+use server::analysis::Analyzer;
+use server::crashes::{self, Crashes};
 use server::db::Db;
+use server::downloads::{Downloads, Sources};
+use server::files::SymbolFiles;
 use server::search::Filter;
 use server::upload::{Mod, Upload};
 use sqlx::PgPool;
@@ -32,8 +35,15 @@ fn upload(sample: u32) -> Upload {
 }
 
 async fn open(pool: PgPool, index: &Path) -> Result<Crashes> {
-    let symbols = Symbols::open(repository().join("versions/libil2cpp"))?;
-    Crashes::open(Db::new(pool).await?, symbols, index).await
+    let files = Arc::new(SymbolFiles::open(&repository().join("versions/libil2cpp"))?);
+    // Downloads nothing, because it never gets a list.
+    let downloads = Downloads::new(files.clone(), Sources::default())?;
+    let analyzer = Arc::new(Analyzer::new(files, downloads));
+    Crashes::open(Db::new(pool).await?, analyzer, index).await
+}
+
+async fn analyze(crashes: &Crashes, id: &str) -> Result<()> {
+    crashes::analyze(&crashes.db, &crashes.analyzer, id).await
 }
 
 async fn found(crashes: &Crashes, search: &str) -> Result<Vec<String>> {
@@ -51,14 +61,14 @@ async fn saves_first_and_analyzes_later(pool: PgPool) -> Result<()> {
     let index = TempDir::new()?;
     let crashes = open(pool, index.path()).await?;
     let upload = upload(2);
-    let id = crashes.save(&upload).await?;
+    let id = crashes.db.insert(&upload).await?;
     assert_eq!(id.len(), 4);
 
     let saved = crashes.db.get(&id, true).await?.unwrap();
     assert_eq!(saved.original.as_ref(), Some(&upload.stacktrace));
     assert_eq!(saved.stacktrace, None);
 
-    crashes.analyze(&id).await?;
+    analyze(&crashes, &id).await?;
     let analyzed = crashes.db.get(&id, false).await?.unwrap();
     assert_eq!(analyzed.original, None);
     assert_eq!(analyzed.game_version.as_deref(), Some("1.25.1"));
@@ -75,8 +85,8 @@ async fn keeps_the_uploaded_game_version(pool: PgPool) -> Result<()> {
     let crashes = open(pool, index.path()).await?;
     let mut upload = upload(2);
     upload.game_version = Some("1.2.3".into());
-    let id = crashes.save(&upload).await?;
-    crashes.analyze(&id).await?;
+    let id = crashes.db.insert(&upload).await?;
+    analyze(&crashes, &id).await?;
     let crash = crashes.db.get(&id, false).await?.unwrap();
     assert_eq!(crash.game_version.as_deref(), Some("1.2.3"));
     Ok(())
@@ -88,8 +98,8 @@ async fn stores_a_crash_that_cannot_be_split(pool: PgPool) -> Result<()> {
     let crashes = open(pool, index.path()).await?;
     let mut upload = upload(1);
     upload.stacktrace = "(no native backtrace)".into();
-    let id = crashes.save(&upload).await?;
-    crashes.analyze(&id).await?;
+    let id = crashes.db.insert(&upload).await?;
+    analyze(&crashes, &id).await?;
     let crash = crashes.db.get(&id, false).await?.unwrap();
     assert_eq!(crash.stacktrace.as_deref(), Some("(no native backtrace)\n"));
     assert_eq!(crash.header, None);
@@ -102,7 +112,7 @@ async fn catches_up_with_unfinished_crashes(pool: PgPool) -> Result<()> {
     let crashes = open(pool.clone(), index.path()).await?;
     let mut ids = Vec::new();
     for age in ["1 minute", "1 hour", "2 hours", "25 hours"] {
-        let id = crashes.save(&upload(5)).await?;
+        let id = crashes.db.insert(&upload(5)).await?;
         sqlx::query(
             "UPDATE crashes SET upload_date = now() - $2::text::interval WHERE crash_id = $1",
         )
@@ -134,7 +144,7 @@ async fn catches_up_with_unfinished_crashes(pool: PgPool) -> Result<()> {
     assert!(crashes.db.unindexed().await?.is_empty());
 
     // A new analysis has to be indexed again.
-    crashes.analyze(&ids[0]).await?;
+    analyze(&crashes, &ids[0]).await?;
     assert_eq!(crashes.db.unindexed().await?, ids[..1]);
     crashes.index(&ids[..1]).await?;
     assert_eq!(found(&crashes, "*").await?, ids);
@@ -154,8 +164,8 @@ async fn catches_up_with_unfinished_crashes(pool: PgPool) -> Result<()> {
 async fn builds_a_lost_index_again(pool: PgPool) -> Result<()> {
     let index = TempDir::new()?;
     let crashes = open(pool.clone(), index.path()).await?;
-    let id = crashes.save(&upload(2)).await?;
-    crashes.analyze(&id).await?;
+    let id = crashes.db.insert(&upload(2)).await?;
+    analyze(&crashes, &id).await?;
     crashes.index(std::slice::from_ref(&id)).await?;
     let search = "mods.name:bsml AND backtrace:Hook_LivenessState* AND _exists_:log";
     assert_eq!(found(&crashes, search).await?, [&*id]);

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Crash</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Poppins&family=Roboto+Mono&display=swap"
+            rel="stylesheet"
+        />
+        <style>
+            html {
+                background-color: #0d1117;
+                color-scheme: dark;
+                font-family: "Poppins", sans-serif;
+            }
+
+            body {
+                margin: 0;
+            }
+
+            .main {
+                display: grid;
+                grid-template-rows: 44px 1fr;
+                height: 100vh;
+            }
+
+            .header {
+                display: flex;
+            }
+
+            .tab button {
+                color: #ffa657;
+                background-color: #141b25;
+                float: left;
+                border: none;
+                border-radius: 3px;
+                cursor: pointer;
+                padding: 14px 16px;
+                transition: 0.3s;
+            }
+
+            .tab button:hover {
+                background-color: #1f2a3a;
+            }
+
+            .tab button.active {
+                background-color: #30363d;
+            }
+
+            .info {
+                flex: 1;
+                display: flex;
+                color: rgb(137, 206, 206);
+                align-items: center;
+                justify-content: end;
+                margin-right: 10px;
+            }
+
+            .info p {
+                margin: 0;
+                padding-left: 10px;
+                font-size: 0.6rem;
+            }
+
+            .info span {
+                color: #ffa657;
+                font-size: 1rem;
+            }
+
+            .info a {
+                text-decoration: none;
+            }
+
+            textarea {
+                box-sizing: border-box;
+                color: #ffa657;
+                background-color: #0d1117;
+                border-color: #30363d;
+                white-space: pre;
+                overflow: auto;
+                width: 100%;
+                resize: none;
+                font-family: "Roboto Mono", monospace;
+            }
+
+            textarea:focus {
+                outline-width: 0;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="main">
+            <div class="header">
+                <div class="tab">
+                    <button id="crash" class="active">Crash</button>
+                    <button id="log">Log</button>
+                    <button id="mods">Mods</button>
+                </div>
+                <div class="info">
+                    <p>ID:<br /><span id="crashId">loading...</span></p>
+                    <p>
+                        User:<br /><a id="userLink"
+                            ><span id="userId">loading...</span></a
+                        >
+                    </p>
+                    <p>Date:<br /><span id="uploadDate">loading...</span></p>
+                    <p>
+                        Ver.:<br /><a id="versionLink"
+                            ><span id="gameVersion">loading...</span></a
+                        >
+                    </p>
+                </div>
+            </div>
+            <textarea id="output" spellcheck="false" readonly>
+Loading...</textarea
+            >
+        </div>
+        <script>
+            const element = (id) => document.getElementById(id);
+            const tabs = ["crash", "log", "mods"];
+            let crash;
+
+            const modList = () =>
+                (crash.mods || [])
+                    .map((mod) => `${mod.name} (v${mod.version})`)
+                    .sort((a, b) => a.localeCompare(b))
+                    .join("\n");
+
+            const show = (selected) => {
+                for (const tab of tabs) {
+                    element(tab).classList.toggle("active", tab === selected);
+                }
+                let text;
+                if (crash && selected === "crash") {
+                    text =
+                        crash.stacktrace ||
+                        "Not analyzed yet. Reload the page in a moment.";
+                } else if (crash) {
+                    text = selected === "log" ? crash.log : modList();
+                }
+                element("output").value = text || "Not Found!";
+            };
+
+            const localDate = (text) => {
+                const date = new Date(text);
+                date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+                return date.toISOString().slice(0, 19).replace("T", " ");
+            };
+
+            const load = async () => {
+                const id = location.pathname.split("/").pop();
+                const response = await fetch("/api/crashes/" + id);
+                if (!response.ok) throw new Error(response.statusText);
+                crash = await response.json();
+
+                document.title = `Crash - ${crash.crashId} - ${crash.userId}`;
+                // Uploads can contain anything, so this must not become HTML.
+                element("crashId").textContent = crash.crashId;
+                element("userId").textContent = crash.userId;
+                element("userLink").href =
+                    "/crashes?userId=" + encodeURIComponent(crash.userId);
+                element("uploadDate").textContent = localDate(crash.uploadDate);
+                const version = crash.gameVersion;
+                element("gameVersion").textContent = version
+                    ? version.replace(/_\d*/g, "")
+                    : "?";
+                if (version) {
+                    element("versionLink").href =
+                        "/crashes?version=" + encodeURIComponent(version);
+                }
+            };
+
+            load()
+                .catch(() => {
+                    crash = undefined;
+                    for (const id of [
+                        "crashId",
+                        "userId",
+                        "uploadDate",
+                        "gameVersion",
+                    ]) {
+                        element(id).textContent = "?";
+                    }
+                })
+                .then(() => {
+                    for (const tab of tabs) {
+                        element(tab).onclick = () => show(tab);
+                    }
+                    show("crash");
+                });
+        </script>
+    </body>
+</html>

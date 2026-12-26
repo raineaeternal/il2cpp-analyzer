@@ -8,14 +8,21 @@ license-file.workspace = true
 [dependencies]
 analyzer = { path = "../analyzer" }
 anyhow = "1.0.105"
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
+axum = { version = "0.8.9", features = ["multipart"] }
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+dotenvy = "0.15.7"
 fastrand = "2.5.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "macros", "migrate", "json", "chrono"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "macros", "migrate", "json", "chrono"] }
 tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync"] }
+tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "fs", "io-util", "net", "signal", "time"] }
+tower-http = { version = "0.7.1", features = ["cors", "decompression-gzip", "decompression-br", "decompression-deflate", "decompression-zstd"] }
 unicode-segmentation = "1.14.0"
 
 [dev-dependencies]
-tempfile = "3.27.0"
+flate2 = "1.1.11"

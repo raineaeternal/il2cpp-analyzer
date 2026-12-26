@@ -141,3 +141,4 @@ mongo-volume/
 
 # Rust build output
 /target/
+/search-index/
